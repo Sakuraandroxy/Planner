@@ -1,111 +1,225 @@
 "use strict";
 
+// ---------- 示例数据 ----------
+// 评测报告与对比报告共用这一份定义：同一批样例、同一组专家轨迹，
+// 每套配置各自一条飞行轨迹，指标由轨迹现算，两个视图的数字对得上。
+const DEMO_SCENE = "城市核心区";
+const DEMO_RADIUS = 10;
 const DEMO_RUN = "demo-city-core";
-const DEMO_REPORT = {
-  demo: true,
-  run: "演示批次 · 城市核心区",
-  time: "2025-06-18 14:30",
-  planner: "default",
-  num_episodes: 6,
-  num_success: 5,
-  num_collided: 1,
-  dataset: {
-    split: "test",
-    scenes: ["城市核心区（示例）"],
-    success_radius_m: 10,
-  },
-  metrics: { sr: 83.3, osr: 100.0, ne_mean: 6.42, spl: 71.8 },
-  episodes: [
-    {
-      uuid: "city-core-001",
-      scene: "城市核心区",
-      success: true,
-      final_ne: 3.24,
-      steps: 42,
-      path_length: 118.6,
-    },
-    {
-      uuid: "city-core-002",
-      scene: "城市核心区",
-      success: true,
-      final_ne: 4.81,
-      steps: 38,
-      path_length: 102.3,
-    },
-    {
-      uuid: "city-core-003",
-      scene: "城市核心区",
-      success: true,
-      final_ne: 5.16,
-      steps: 45,
-      path_length: 126.8,
-    },
-    {
-      uuid: "city-core-004",
-      scene: "城市核心区",
-      success: true,
-      final_ne: 6.03,
-      steps: 51,
-      path_length: 142.1,
-    },
-    {
-      uuid: "city-core-005",
-      scene: "城市核心区",
-      success: true,
-      final_ne: 7.86,
-      steps: 47,
-      path_length: 131.4,
-    },
-    {
-      uuid: "city-core-006",
-      scene: "城市核心区",
-      success: false,
-      collided: true,
-      final_ne: 11.42,
-      steps: 34,
-      path_length: 89.7,
-      error: "碰撞终止（示例）",
-    },
-  ],
-};
-
 const DEMO_VLM_RUN = "demo-city-core-vlm";
-const DEMO_VLM_REPORT = {
-  ...DEMO_REPORT,
-  run: "演示批次 · 城市核心区 · 普通 VLM",
-  time: "2025-06-18 14:45",
-  planner: "vlm",
-  num_success: 4,
-  num_collided: 1,
-  num_failed: 1,
-  metrics: { sr: 66.7, osr: 83.3, ne_mean: 9.18, spl: 54.6 },
-  episodes: DEMO_REPORT.episodes.map((episode, index) => ({
-    ...episode,
-    uuid: episode.uuid,
-    success: index < 4,
-    collided: index === 4,
-    final_ne: [5.4, 7.2, 8.6, 9.8, 12.1, 11.4][index],
-    steps: [47, 53, 58, 62, 39, 44][index],
-    path_length: [132.5, 145.2, 151.8, 166.4, 98.7, 121.3][index],
-    error: index === 4 ? "碰撞终止（演示数据）" : undefined,
-  })),
-};
-const DEMO_BATCHES = [
-  { name: DEMO_RUN, label: "世界模型", report: DEMO_REPORT },
-  { name: DEMO_VLM_RUN, label: "普通 VLM", report: DEMO_VLM_REPORT },
+const DEMO_PROFILES = [
+  {
+    run: DEMO_RUN,
+    label: "世界模型",
+    time: "2025-06-18 14:30",
+    wander: 1,
+  },
+  {
+    run: DEMO_VLM_RUN,
+    label: "普通 VLM",
+    time: "2025-06-18 14:45",
+    wander: 1.8,
+  },
 ];
 
+// 每条样例给起点与目标，外加两套配置各自的末端偏差（米）和是否碰撞。
+const DEMO_SAMPLES = [
+  {
+    uuid: "city-core-001",
+    instruction: "Fly to the white car on the right side of the street",
+    start: [-46, -12, -16],
+    target: [6, 30, -12],
+    miss: [2.6, 3.9],
+    collided: [false, false],
+  },
+  {
+    uuid: "city-core-002",
+    instruction: "Fly to the red car in front of the building",
+    start: [-38, 8, -15],
+    target: [12, -6, -13],
+    miss: [4.2, 6.4],
+    collided: [false, false],
+  },
+  {
+    uuid: "city-core-003",
+    instruction: "Fly to the blue trash can beside the road",
+    start: [-30, 26, -17],
+    target: [18, 12, -11],
+    miss: [7.5, 11.8],
+    collided: [false, false],
+  },
+  {
+    uuid: "city-core-004",
+    instruction: "Fly to the statue in the middle of the square",
+    start: [-22, -18, -14],
+    target: [22, 34, -12],
+    miss: [9.2, 5.1],
+    collided: [true, false],
+  },
+  {
+    uuid: "city-core-005",
+    instruction: "Fly to the white table near the barbed wire",
+    start: [-12, 4, -16],
+    target: [30, -12, -14],
+    miss: [7, 31.5],
+    collided: [false, false],
+  },
+  {
+    uuid: "city-core-006",
+    instruction: "Fly to the purple motorcycle on the grass",
+    start: [-4, 20, -15],
+    target: [34, 26, -11],
+    miss: [3, 2.4],
+    collided: [false, false],
+  },
+];
+
+function round(value, digits = 2) {
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+}
+
+function demoPath(from, to, { bow, wobble, steps }) {
+  const dx = to[0] - from[0];
+  const dy = to[1] - from[1];
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const points = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const s = t * t * (3 - 2 * t); // 起停柔和一点，别是折线
+    const arc = Math.sin(Math.PI * s) * bow * len;
+    const wig = Math.sin(Math.PI * 3.2 * s) * wobble;
+    points.push([
+      from[0] + (to[0] - from[0]) * s + nx * (arc + wig),
+      from[1] + (to[1] - from[1]) * s + ny * (arc + wig),
+      from[2] + (to[2] - from[2]) * s - Math.sin(Math.PI * s) * 1.5,
+    ]);
+  }
+  return points;
+}
+
+const demoCache = new Map();
+
+// 示例样例的轨迹：run + uuid 取同一份几何，重复点开不会再生成一遍。
+function demoTraj(run, uuid) {
+  const key = run + "|" + uuid;
+  if (demoCache.has(key)) return demoCache.get(key);
+  const who = DEMO_PROFILES.findIndex((item) => item.run === run);
+  const idx = DEMO_SAMPLES.findIndex((item) => item.uuid === uuid);
+  if (who < 0 || idx < 0) return null;
+  const sample = DEMO_SAMPLES[idx];
+  const angle = 0.6 + idx * 1.7;
+  const miss = sample.miss[who];
+  const end = [
+    sample.target[0] + Math.cos(angle) * miss,
+    sample.target[1] + Math.sin(angle) * miss,
+    sample.target[2] + (sample.collided[who] ? 1.5 : 0.3),
+  ];
+  const traj = {
+    positions: demoPath(sample.start, end, {
+      bow: 0.2 + idx * 0.014,
+      wobble: 0.9 * DEMO_PROFILES[who].wander,
+      steps: 26 + idx,
+    }),
+    expert: demoPath(sample.start, sample.target, {
+      bow: -0.06,
+      wobble: 0.3,
+      steps: 34,
+    }),
+    target: sample.target,
+    start: sample.start,
+    radius: DEMO_RADIUS,
+  };
+  demoCache.set(key, traj);
+  return traj;
+}
+
+function pathLength(points) {
+  let total = 0;
+  for (let i = 1; i < points.length; i++) total += dist(points[i - 1], points[i]);
+  return total;
+}
+
+function demoReport(who) {
+  const profile = DEMO_PROFILES[who];
+  const episodes = DEMO_SAMPLES.map((sample) => {
+    const traj = demoTraj(profile.run, sample.uuid);
+    const last = traj.positions[traj.positions.length - 1];
+    const finalNe = dist(last, sample.target);
+    const collided = sample.collided[who];
+    const success = !collided && finalNe <= DEMO_RADIUS;
+    return {
+      uuid: sample.uuid,
+      scene: DEMO_SCENE,
+      instruction: sample.instruction,
+      success,
+      collided,
+      final_ne: round(finalNe),
+      steps: traj.positions.length,
+      path_length: round(pathLength(traj.positions), 1),
+      expert_length: round(pathLength(traj.expert), 1),
+      error: collided ? "碰撞终止（示例）" : success ? undefined : "未到达（示例）",
+    };
+  });
+  const total = episodes.length;
+  const ok = episodes.filter((item) => item.success).length;
+  const collided = episodes.filter((item) => item.collided).length;
+  const reachable = episodes.filter(
+    (item) => item.final_ne <= DEMO_RADIUS,
+  ).length;
+  const neSum = episodes.reduce((sum, item) => sum + item.final_ne, 0);
+  const splSum = episodes.reduce((sum, item) => {
+    const best = Math.max(0, item.expert_length - DEMO_RADIUS);
+    return sum + best / Math.max(best, item.path_length);
+  }, 0);
+  return {
+    demo: true,
+    run: profile.run,
+    time: profile.time,
+    planner: profile.label,
+    num_episodes: total,
+    num_success: ok,
+    num_collided: collided,
+    num_failed: total - ok - collided,
+    dataset: {
+      split: "test",
+      scenes: [DEMO_SCENE],
+      success_radius_m: DEMO_RADIUS,
+    },
+    metrics: {
+      sr: round((ok / total) * 100, 1),
+      osr: round((reachable / total) * 100, 1),
+      ne_mean: round(neSum / total),
+      spl: round((splSum / total) * 100, 1),
+    },
+    episodes,
+  };
+}
+
+const DEMO_BATCHES = DEMO_PROFILES.map((profile, index) => ({
+  name: profile.run,
+  label: profile.label,
+  report: demoReport(index),
+}));
+
 const state = {
+  view: "eval", // eval / compare，中间区域显示哪个视图
   demoActive: false,
-  demoPinned: false, // 用户主动点开的演示批次，不被自动切回真实数据
+  demoPinned: false, // 用户主动点开的示例数据，不被自动切回真实数据
   run: null, // 当前所选 episode 所属的 run（看轨迹/画面用）
-  latestRun: null, // 最新一批 run 名（顶部指标来源）
+  latestRun: null, // 最新的 run 名（顶部指标来源）
   history: [], // 平铺时间线：所有 run 的每集结果
-  runSummaries: {}, // run 名 -> 批次汇总（/api/runs，历史列表的批次卡片用）
-  summaryRun: null, // 当前选中的批次（点了批次汇总卡片时；与 episode 选择互斥）
+  runSummaries: {}, // run 名 -> 汇总（/api/runs，左侧卡片用）
+  summaryRun: null, // 当前选中的评测结果（与 episode 选择互斥）
   selectedUuid: null,
   aiReport: null, // 当前上下文已保存的 AI 评语 {text, model, created}
-  traj: null, // {positions, target, start, radius}
+  // {series: [{key,label,color,positions}], expert, target, start, radius}
+  traj: null,
+  compare: { scene: null, runs: [], uuid: null }, // 对比视图的选择
+  compareEpisodes: {}, // run 名 -> episodes[]（对比逐样例表用）
+  compareTraj: null, // 对比视图展开的轨迹
   cam: "front",
   viewSaved: false, // 正在看已保存记录（无相机帧）
   viewDir: null, // 正在看的那条已保存记录目录名
@@ -125,9 +239,11 @@ const chartColors = {
   background: theme.getPropertyValue("--bg").trim(),
   text: theme.getPropertyValue("--muted").trim(),
   start: theme.getPropertyValue("--accent").trim(),
-  current: theme.getPropertyValue("--warning").trim(),
   target: theme.getPropertyValue("--danger").trim(),
 };
+// 轨迹配色：第一条是本模型的绿，专家固定蓝色虚线，和柱状图配色一致。
+const SERIES_COLORS = ["#61d6b2", "#ffc86b", "#f18b86", "#b5a0ff"];
+const EXPERT_COLOR = "#82aee8";
 let selectionRequest = 0;
 let comparisonCharts = [];
 window.addEventListener("resize", () =>
@@ -181,7 +297,7 @@ async function poll() {
   } catch (e) {} // 不带 run = 最新一批
   try {
     runs = await getJSON("/api/runs");
-  } catch (e) {} // 批次汇总（SR 后端现算）
+  } catch (e) {} // 汇总（SR 后端现算）
   if (runs && Array.isArray(runs.runs)) {
     state.runSummaries = {};
     for (const r of runs.runs) state.runSummaries[r.name] = r;
@@ -228,6 +344,7 @@ async function poll() {
     $("m-spl").textContent = m.spl != null ? m.spl.toFixed(1) + "%" : "—";
   }
   if (
+    state.view === "eval" &&
     !state.savedTabVisible &&
     !state.summaryRun &&
     !state.selectedUuid &&
@@ -237,6 +354,8 @@ async function poll() {
     selectRunSummary(state.history[0].run);
   }
   if (
+    state.view === "eval" &&
+    running &&
     !state.savedTabVisible &&
     !state.summaryRun &&
     !state.selectedUuid &&
@@ -259,7 +378,7 @@ let historySig = null;
 function renderCards(entries) {
   const box = $("cards");
   if (state.demoActive && entries.length && !state.demoPinned) {
-    // 真实批次出现且演示视图不是用户主动打开的，交回真实数据视图
+    // 真实结果出现且示例视图不是用户主动打开的，交回真实数据视图
     state.demoActive = false;
     clearSelection();
   }
@@ -299,7 +418,7 @@ function renderDemoBoard() {
   renderDemoOverview(DEMO_RUN);
 }
 
-// 演示批次卡片常驻列表，真实批次和运行中都不会把它隐藏掉。
+// 示例数据卡片常驻列表，真实结果和运行中都不会把它隐藏掉。
 function renderDemoCards() {
   const box = $("cards");
   box.querySelectorAll(".demo-run-card").forEach((card) => card.remove());
@@ -308,7 +427,7 @@ function renderDemoCards() {
     DEMO_BATCHES.map(({ name, label, report }) => {
       const active = state.summaryRun === name || state.run === name;
       return `<div class="card card-run demo-run-card${active ? " active" : ""}" data-run="${name}">
-      <div class="row1"><span class="uuid run-title">城市核心区 · ${label}</span><span class="pill demo-pill">演示数据</span></div>
+      <div class="row1"><span class="uuid run-title">${DEMO_SCENE} · ${label}</span><span class="pill demo-pill">示例数据</span></div>
       <div class="scene">${label}　·　${report.num_episodes} 个样例</div>
       <div class="meta run-metrics"><span>SR <b>${report.metrics.sr.toFixed(1)}%</b></span><span>OSR <b>${report.metrics.osr.toFixed(1)}%</b></span><span>NE <b>${report.metrics.ne_mean.toFixed(2)}m</b></span><span>SPL <b>${report.metrics.spl.toFixed(1)}%</b></span></div>
     </div>`;
@@ -323,6 +442,7 @@ function renderDemoCards() {
 }
 
 function selectDemoRun(run) {
+  showView("eval");
   state.demoPinned = true;
   state.summaryRun = run;
   state.selectedUuid = null;
@@ -346,10 +466,10 @@ function renderDemoOverview(run = DEMO_RUN) {
   $("viewer").classList.remove("has-episode");
   $("reportOverview").hidden = false;
   $("exportReportBtn").disabled = false;
-  $("reportEyebrow").textContent = "演示数据";
+  $("reportEyebrow").textContent = "示例数据";
   $("epTitle").textContent = "评测报告";
   $("reportSubtitle").textContent =
-    `城市核心区（示例）　/　${batch.label}　/　${episodes.length} 个样例`;
+    `${DEMO_SCENE}（示例）　/　${batch.label}　/　${episodes.length} 个样例`;
   $("m-sr").textContent = `${report.metrics.sr.toFixed(1)}%`;
   $("m-osr").textContent = `${report.metrics.osr.toFixed(1)}%`;
   $("m-ne").textContent = `${report.metrics.ne_mean.toFixed(2)} m`;
@@ -365,7 +485,7 @@ function renderDemoOverview(run = DEMO_RUN) {
     })
     .join("");
   $("reportOverview").innerHTML =
-    `<div class="overview-banner"><div><span class="section-kicker">演示批次</span><h3>城市核心区（示例）</h3><p>${batch.label}　·　${episodes.length} 个样例</p></div>
+    `<div class="overview-banner"><div><span class="section-kicker">示例数据</span><h3>${DEMO_SCENE}（示例）</h3><p>${batch.label}　·　${episodes.length} 个样例</p></div>
       <div class="completion-ring"><b>${numSuccess}<small>/${episodes.length}</small></b><span>成功样例</span></div></div>
     <div class="result-counts"><div><i class="count-success"></i>成功 <b>${numSuccess}</b></div><div><i class="count-collision"></i>碰撞 <b>${numCollided}</b></div><div><i class="count-failed"></i>未完成 <b>${numFailed}</b></div></div>
     <div class="overview-table-head"><div><span class="section-kicker">EPISODE BREAKDOWN</span><h3>样例结果</h3></div></div>
@@ -381,32 +501,35 @@ function renderDemoOverview(run = DEMO_RUN) {
 function selectDemoEpisode(uuid, run) {
   const batch = DEMO_BATCHES.find((item) => item.name === run);
   const ep = batch?.report.episodes.find((item) => item.uuid === uuid);
-  if (!ep) return;
+  const traj = demoTraj(run, uuid);
+  if (!ep || !traj) return;
   state.selectedUuid = uuid;
   state.run = run;
   state.summaryRun = null;
-  const offset = run === DEMO_VLM_RUN ? 4 : 0;
+  state.viewSaved = false;
   state.traj = {
-    positions: [
-      [0, 0, 0],
-      [8 + offset, 3, -2],
-      [16 + offset, 7, -5],
-      [24 + offset, 12, -8],
-      [31 + offset, 18, -10],
+    series: [
+      {
+        key: run,
+        label: batch.label || "本次评测",
+        color: SERIES_COLORS[0],
+        positions: traj.positions,
+      },
     ],
-    target: [35 + offset, 21, -12],
-    start: [0, 0, 0],
-    radius: 10,
+    expert: traj.expert,
+    target: traj.target,
+    start: traj.start,
+    radius: traj.radius,
   };
   renderDemoCards();
   $("reportOverview").hidden = false;
   $("viewerDetail").hidden = false;
   $("viewer").classList.add("has-episode");
-  $("reportEyebrow").textContent = "演示数据";
+  $("reportEyebrow").textContent = "示例数据";
+  $("epTitle").textContent = "评测报告";
   $("episodeHeading").textContent = ep.uuid;
-  $("camEmpty").textContent = "无相机画面";
-  $("epStats").innerHTML =
-    `<div>结果: <b>${ep.success ? "成功" : ep.collided ? "碰撞" : "未完成"}</b></div><div>末端距离: <b>${ep.final_ne.toFixed(2)} m</b></div><div>路径长度: <b>${ep.path_length.toFixed(1)} m</b></div><div>执行步数: <b>${ep.steps}</b></div>`;
+  refreshCamView();
+  renderStats();
   draw();
 }
 
@@ -443,8 +566,8 @@ function buildRunSummaryCard(run) {
   const counts = sum
     ? `成功 ${sum.num_success}/${sum.num_episodes} · 碰撞 ${sum.num_collided} · 失败 ${sum.num_failed}`
     : "汇总加载中…";
-  div.innerHTML = `<div class="row1"><span class="uuid run-title">批次 ${escapeHTML(runTimeLabel(run))}</span>
-       <span class="row1-right">${ptag}${runStatePill(sum)}<button class="card-del" aria-label="删除该批次" title="删除该批次">×</button></span></div>
+  div.innerHTML = `<div class="row1"><span class="uuid run-title">${escapeHTML(runTimeLabel(run))}</span>
+       <span class="row1-right">${ptag}${runStatePill(sum)}<button class="card-del" aria-label="删除这次评测" title="删除这次评测">×</button></span></div>
      <div class="scene">${escapeHTML(scene)}</div>
      <div class="meta run-metrics"><span>SR <b>${sr}</b></span><span>OSR <b>${osr}</b></span>
        <span>NE <b>${ne}</b></span><span>SPL <b>${spl}</b></span></div>
@@ -475,10 +598,10 @@ function clearSelection() {
   state.traj = null;
   setViewerTitle("评测报告");
   $("reportEyebrow").textContent = "EVALUATION REPORT";
-  $("reportSubtitle").textContent = "选择左侧批次查看评测摘要与逐样例结果";
+  $("reportSubtitle").textContent = "选择左侧评测结果查看摘要与逐样例结果";
   $("reportOverview").hidden = false;
   $("reportOverview").innerHTML =
-    '<div class="report-empty"><span class="empty-mark">◎</span><b>等待评测批次</b></div>';
+    '<div class="report-empty"><span class="empty-mark">◎</span><b>等待评测结果</b></div>';
   $("viewerDetail").hidden = true;
   $("viewer").classList.remove("has-episode");
   $("exportReportBtn").disabled = true;
@@ -491,7 +614,7 @@ function clearSelection() {
   draw();
 }
 
-// 点批次汇总卡片：右侧统计面板显示该批次的指标 + 逐集明细（不选具体 episode）。
+// 点左侧卡片：中间显示这份评测结果的指标 + 逐样例明细（不选具体样例）。
 function selectRunSummary(run) {
   selectionRequest++; // 取消可能在途的轨迹请求
   state.demoActive = false;
@@ -502,6 +625,7 @@ function selectRunSummary(run) {
   state.viewDir = null;
   state.traj = null;
   state.summaryRun = run;
+  showView("eval");
   $("viewerDetail").hidden = true;
   $("viewer").classList.remove("has-episode");
   $("reportOverview").hidden = false;
@@ -528,7 +652,7 @@ async function deleteEpisode(run, uuid, card, ev) {
 
 async function deleteRun(run, card, ev) {
   ev.stopPropagation();
-  if (!confirm(`删除整批结果？\n${run}\n该批次下所有集都会被删除。`)) return;
+  if (!confirm(`删除这次评测？\n${run}\n该次评测下所有样例都会被删除。`)) return;
   card.remove();
   historySig = null;
   if (state.summaryRun === run) clearSelection();
@@ -544,15 +668,16 @@ async function selectEpisode(uuid, run) {
   const requestId = ++selectionRequest;
   state.viewSaved = false;
   state.viewDir = null;
-  state.summaryRun = null; // 选具体 episode 时退出批次汇总视图
+  state.summaryRun = null; // 选具体样例时退出汇总视图
   state.demoActive = false;
   state.demoPinned = false;
+  showView("eval");
   state.selectedUuid = uuid;
   state.run = run || state.run;
   state.traj = null;
   renderCards(state.history);
   $("episodeHeading").textContent = "评测样例 " + uuid.slice(0, 13);
-  // 没有批次表格时收起概览区，不留下只有占位语的空白块
+  // 没有样例表格时收起概览区，不留下只有占位语的空白块
   $("reportOverview").hidden = !$("reportOverview").querySelector(
     ".overview-banner, .report-table-wrap",
   );
@@ -570,7 +695,24 @@ async function selectEpisode(uuid, run) {
     );
   } catch (e) {}
   if (requestId !== selectionRequest) return;
-  state.traj = traj;
+  state.traj = traj
+    ? {
+        series: [
+          {
+            key: state.run,
+            label:
+              profileText((state.runSummaries[state.run] || {}).planner) ||
+              "本次评测",
+            color: SERIES_COLORS[0],
+            positions: traj.positions || [],
+          },
+        ],
+        expert: traj.expert || [],
+        target: traj.target,
+        start: traj.start,
+        radius: traj.radius,
+      }
+    : null;
   renderStats();
   draw();
 }
@@ -595,7 +737,7 @@ function refreshCamView() {
     return;
   }
   if (state.demoActive) {
-    showEmpty("无相机画面");
+    showEmpty("示例数据无画面");
     return;
   }
   const active = state.cam === "front" ? front : down;
@@ -640,20 +782,80 @@ function renderStats() {
   }
   const t = state.traj;
   const box = $("epStats");
-  if (!t || !t.positions || !t.positions.length) {
+  const positions = t?.series?.[0]?.positions || [];
+  if (!positions.length) {
     box.innerHTML = "";
     return;
   }
   const target = t.target;
-  const last = t.positions[t.positions.length - 1];
-  const ne = target ? dist(last, target) : null;
-  box.innerHTML = `<div>目标: <b>[${target ? target.map((v) => v.toFixed(1)).join(", ") : "—"}]</b></div>
-     <div>成功半径: <b>${t.radius} m</b></div>
-     <div>末点 NE: <b>${ne != null ? ne.toFixed(2) + " m" : "—"}</b></div>
-     <div>轨迹点: <b>${t.positions.length}</b></div>`;
+  const ne = target ? dist(positions[positions.length - 1], target) : null;
+  const rows = [
+    `<div>目标: <b>${target ? `[${target.map((v) => v.toFixed(1)).join(", ")}]` : "—"}</b></div>`,
+    `<div>成功半径: <b>${t.radius != null ? t.radius + " m" : "—"}</b></div>`,
+    `<div>末点 NE: <b>${ne != null ? ne.toFixed(2) + " m" : "—"}</b></div>`,
+  ];
+  const expert = expertMetrics(positions, t.expert);
+  if (expert) {
+    rows.push('<div class="stats-divider">与专家轨迹对比</div>');
+    rows.push(
+      `<div>路径长度: <b>本次 ${expert.pathLen.toFixed(1)} m / 专家 ${expert.expertLen.toFixed(1)} m</b></div>`,
+    );
+    rows.push(`<div>终点偏差: <b>${expert.fde.toFixed(2)} m</b></div>`);
+    rows.push(`<div>平均偏差: <b>${expert.ade.toFixed(2)} m</b></div>`);
+  }
+  rows.push(`<div>轨迹点: <b>${positions.length}</b></div>`);
+  box.innerHTML = rows.join("");
 }
 
-// 批次摘要同时作为首页报告概览；完整逐样例数据按需读取。
+// 两条轨迹帧数不同，不能逐帧对：按弧长各自等分后再取对应点。
+function resampleByArc(points, count) {
+  if (!Array.isArray(points) || points.length < 2) return [];
+  const total = pathLength(points);
+  if (!(total > 0)) return [];
+  const step = total / (count - 1);
+  const out = [points[0].slice()];
+  let idx = 1;
+  let segStart = points[0];
+  let segLen = dist(points[0], points[1]);
+  let walked = 0;
+  for (let k = 1; k < count - 1; k++) {
+    const wanted = k * step;
+    while (idx < points.length - 1 && walked + segLen < wanted) {
+      walked += segLen;
+      segStart = points[idx];
+      idx += 1;
+      segLen = dist(points[idx - 1], points[idx]);
+    }
+    const rest = segLen > 0 ? Math.min(1, (wanted - walked) / segLen) : 0;
+    const end = points[idx];
+    out.push([
+      segStart[0] + (end[0] - segStart[0]) * rest,
+      segStart[1] + (end[1] - segStart[1]) * rest,
+      segStart[2] + (end[2] - segStart[2]) * rest,
+    ]);
+  }
+  out.push(points[points.length - 1].slice());
+  return out;
+}
+
+function expertMetrics(positions, expert) {
+  if (!Array.isArray(expert) || expert.length < 2) return null;
+  if (!Array.isArray(positions) || positions.length < 2) return null;
+  const count = 50;
+  const mine = resampleByArc(positions, count);
+  const theirs = resampleByArc(expert, count);
+  if (mine.length !== count || theirs.length !== count) return null;
+  let sum = 0;
+  for (let i = 0; i < count; i++) sum += dist(mine[i], theirs[i]);
+  return {
+    pathLen: pathLength(positions),
+    expertLen: pathLength(expert),
+    ade: sum / count,
+    fde: dist(positions[positions.length - 1], expert[expert.length - 1]),
+  };
+}
+
+// 汇总同时作为报告概览；完整逐样例数据按需读取。
 function renderRunSummaryStats(run) {
   const sum = (state.runSummaries || {})[run];
   const overview = $("reportOverview");
@@ -662,7 +864,7 @@ function renderRunSummaryStats(run) {
   $("viewerDetail").hidden = true;
   if (!sum) {
     $("exportReportBtn").disabled = true;
-    overview.innerHTML = `<div class="report-empty"><b>批次摘要加载中</b></div>`;
+    overview.innerHTML = `<div class="report-empty"><b>评测结果加载中</b></div>`;
     return;
   }
   $("exportReportBtn").disabled = sum.state === "running";
@@ -723,14 +925,14 @@ function aiTarget(kind) {
     const run = state.summaryRun || state.run;
     if (!run) return null;
     const batch = demoBatch(run);
-    // 演示批次没有落盘记录，数据随请求带上，评语存浏览器本地。
+    // 示例数据没有落盘记录，数据随请求带上，评语存浏览器本地。
     return batch
       ? { kind: "run", run, demo: true, report: batch.report }
       : { kind: "run", run };
   }
   const selected = comparisonSelection();
   if (selected.length < 2) return null;
-  const scene = $("compareScene").value;
+  const scene = state.compare.scene || "";
   const runs = selected.map((run) => run.name);
   if (selected.every((run) => run.demo)) {
     const reports = {};
@@ -780,26 +982,26 @@ function renderAiPanel(text) {
   $("aiPanelText").textContent = text || "";
 }
 
-// 选中批次/对比组合时同步按钮文案与页面上的评语段。
+// 选中评测结果或对比组合时同步按钮文案；评语段只填当前视图那一块。
 async function syncAiState(kind) {
   const target = aiTarget(kind);
-  if (!target) {
-    state.aiReport = null;
-    renderAiPanel("");
-    return;
-  }
-  if (target.demo) {
-    state.aiReport = readLocalAi(target);
-  } else {
-    try {
-      const data = await getJSON(`/api/ai-report?${aiQuery(target)}`);
-      state.aiReport = data.ai_report || null;
-    } catch (error) {
-      state.aiReport = null;
+  let record = null;
+  if (target) {
+    if (target.demo) {
+      record = readLocalAi(target);
+    } else {
+      try {
+        const data = await getJSON(`/api/ai-report?${aiQuery(target)}`);
+        record = data.ai_report || null;
+      } catch (error) {
+        record = null;
+      }
     }
   }
-  markAiState(kind, !!state.aiReport);
-  renderAiPanel(state.aiReport ? state.aiReport.text : "");
+  markAiState(kind, !!record);
+  if (state.view !== kind) return;
+  state.aiReport = record;
+  renderAiPanel(record ? record.text : "");
 }
 
 function aiPrintSection() {
@@ -949,8 +1151,27 @@ async function printRunReport(run) {
   printReportPage();
 }
 
+function nextFrame() {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+function imageReady(img) {
+  if (img.complete && img.naturalWidth) return Promise.resolve();
+  const onLoad = () =>
+    new Promise((resolve) => {
+      img.addEventListener("load", resolve, { once: true });
+      img.addEventListener("error", resolve, { once: true });
+    });
+  if (typeof img.decode === "function") return img.decode().catch(onLoad);
+  return onLoad();
+}
+
+// 打印前等所有 <img> 解码完，避免第一次打印时图位空白。
+function waitImages(root) {
+  return Promise.all([...root.querySelectorAll("img")].map(imageReady));
+}
+
 function printReportPage() {
-  if ($("compareDialog").open) $("compareDialog").close();
   $("reportPrint").hidden = false;
   window.addEventListener(
     "afterprint",
@@ -993,7 +1214,7 @@ function renderFullReport(report) {
     `<article class="print-report ${report.demo ? "is-demo" : ""}">
     <header class="print-report-head"><div><div class="print-brand">UAV-VLN <span>评测报告</span></div><div class="print-kicker">EVALUATION REPORT</div>
       <h1>${escapeHTML(scenes)}</h1><p>${escapeHTML(report.run || "")}　·　${escapeHTML(report.time || "")}</p></div>
-      <div class="print-stamp">${report.demo ? "演示数据" : "批次报告"}</div></header>
+      <div class="print-stamp">${report.demo ? "示例数据" : "评测报告"}</div></header>
     <section class="print-meta"><div><span>规划配置</span><b>${escapeHTML(planner)}</b></div><div><span>数据集切分</span><b>${escapeHTML(dataset.split || "—")}</b></div>
       <div><span>样例总数</span><b>${report.num_episodes ?? episodes.length}</b></div><div><span>成功半径</span><b>${num(dataset.success_radius_m, " m")}</b></div></section>
     <section class="print-metrics"><div><span>成功率　SR</span><b>${pct(metrics.sr)}</b></div><div><span>可达率　OSR</span><b>${pct(metrics.osr)}</b></div>
@@ -1024,99 +1245,361 @@ function comparisonRunData() {
   return [...realRuns, ...demoRuns];
 }
 
-function openCompare() {
-  disposeComparisonCharts();
-  const runs = comparisonRunData();
-  const scenes = [...new Set(runs.flatMap((run) => run.scenes || []))].sort();
-  const select = $("compareScene");
-  select.innerHTML = scenes
-    .map(
-      (scene) =>
-        `<option value="${escapeHTML(scene)}">${escapeHTML(scene)}</option>`,
-    )
-    .join("");
-  $("compareDialog").showModal();
-  if (!scenes.length) {
-    $("compareChoices").innerHTML =
-      '<div class="compare-empty">暂无可对比批次</div>';
-    $("compareResult").innerHTML = "";
-    $("exportCompareBtn").disabled = true;
-  } else {
-    renderCompareChoices();
-  }
-}
+const COMPARE_METRICS = [
+  ["成功率 · SR", "sr", "%"],
+  ["可达率 · OSR", "osr", "%"],
+  ["末端距离 · NE", "ne_mean", " m"],
+  ["路径效率 · SPL", "spl", "%"],
+];
 
-function renderCompareChoices() {
-  const scene = $("compareScene").value;
-  const runs = comparisonRunData().filter((run) => run.scenes?.[0] === scene);
-  const prior = new Set(
-    [...$("compareChoices").querySelectorAll("input:checked")].map(
-      (input) => input.value,
-    ),
-  );
-  const validPrior = new Set(
-    [...prior].filter((name) => runs.some((run) => run.name === name)),
-  );
-  const defaults = [];
-  const profiles = new Set();
-  for (const run of runs) {
-    if (!profiles.has(run.planner)) {
-      profiles.add(run.planner);
-      defaults.push(run.name);
+let compareRequest = 0;
+
+// echarts 走 CDN，加载慢或失败时不至于把图表区留成空白：就绪后再画。
+function whenEcharts(render) {
+  if (window.echarts) {
+    render();
+    return;
+  }
+  let tries = 0;
+  const timer = setInterval(() => {
+    tries += 1;
+    if (window.echarts) {
+      clearInterval(timer);
+      render();
+    } else if (tries > 80) {
+      clearInterval(timer);
     }
-  }
-  const selected = validPrior.size ? validPrior : new Set(defaults.slice(0, 3));
-  $("compareChoices").innerHTML =
-    runs
-      .map(
-        (run) => `<label class="compare-option">
-    <input type="checkbox" value="${escapeHTML(run.name)}" ${selected.has(run.name) ? "checked" : ""}>
-    <span class="compare-option-main"><b>${escapeHTML(profileText(run.planner) || run.planner || "未知配置")}</b><small>${escapeHTML(run.name)}　·　${run.num_episodes ?? 0} 样例</small></span>
-    ${run.demo ? '<span class="pill demo-pill">演示</span>' : `<span class="compare-sr">SR ${run.sr != null ? run.sr.toFixed(1) + "%" : "—"}</span>`}
-    </label>`,
-      )
-      .join("") || '<div class="compare-empty">该数据集暂无评测批次</div>';
-  $("compareChoices")
-    .querySelectorAll("input")
-    .forEach((input) => (input.onchange = renderCompareResult));
-  renderCompareResult();
+  }, 250);
 }
 
-function renderCompareResult() {
-  const scene = $("compareScene").value;
-  const runs = comparisonRunData().filter((run) => run.scenes?.[0] === scene);
-  const selectedIds = [
-    ...$("compareChoices").querySelectorAll("input:checked"),
-  ].map((input) => input.value);
-  const selected = runs.filter((run) => selectedIds.includes(run.name));
+function compareRunName(run) {
+  return profileText(run.planner) || run.planner || "未知配置";
+}
+
+function compareCandidates(scene) {
+  return comparisonRunData().filter((run) => run.scenes?.[0] === scene);
+}
+
+function compareScenes() {
+  return [...new Set(comparisonRunData().flatMap((run) => run.scenes || []))].sort();
+}
+
+// 默认落在至少有两种配置可比的数据集上，否则第一个数据集。
+function defaultCompareScene(scenes) {
+  for (const scene of scenes) {
+    const profiles = new Set(
+      compareCandidates(scene).map((run) => run.planner),
+    );
+    if (profiles.size >= 2) return scene;
+  }
+  return scenes[0];
+}
+
+// 同一数据集下，每种规划配置默认各取最新的一份。
+function defaultCompareRuns(scene) {
+  const picked = [];
+  const profiles = new Set();
+  for (const run of compareCandidates(scene)) {
+    if (profiles.has(run.planner)) continue;
+    profiles.add(run.planner);
+    picked.push(run.name);
+    if (picked.length === 3) break;
+  }
+  return picked;
+}
+
+function selectedCompareRuns() {
+  const names = state.compare.runs;
+  return compareCandidates(state.compare.scene).filter((run) =>
+    names.includes(run.name),
+  );
+}
+
+function toggleCompareRun(name, on) {
+  const runs = new Set(state.compare.runs);
+  if (on) runs.add(name);
+  else runs.delete(name);
+  state.compare.runs = [...runs];
+}
+
+// 切到对比视图：可能还没有选过数据集，先补齐选择再渲染。
+async function openCompareView() {
+  const scenes = compareScenes();
+  if (!scenes.length) {
+    state.compare = { scene: null, runs: [], uuid: null };
+    renderCompareChrome([], []);
+    $("compareCharts").innerHTML = "";
+    $("compareTable").innerHTML =
+      '<div class="compare-empty">暂无可对比的评测结果，先跑几次评测</div>';
+    $("compareDetail").hidden = true;
+    $("compareSubtitle").textContent = "暂无可对比的评测结果";
+    $("exportCompareBtn").disabled = true;
+    syncAiState("compare");
+    return;
+  }
+  if (!state.compare.scene || !scenes.includes(state.compare.scene)) {
+    state.compare.scene = defaultCompareScene(scenes);
+    state.compare.runs = defaultCompareRuns(state.compare.scene);
+    state.compare.uuid = null;
+  }
+  await renderCompareView();
+}
+
+async function renderCompareView() {
+  const requestId = ++compareRequest;
+  const scenes = compareScenes();
+  const select = $("compareScene");
+  if (scenes.join("|") !== (select.dataset.scenes || "")) {
+    select.dataset.scenes = scenes.join("|");
+    select.innerHTML = scenes
+      .map(
+        (scene) =>
+          `<option value="${escapeHTML(scene)}">${escapeHTML(scene)}</option>`,
+      )
+      .join("");
+  }
+  select.value = state.compare.scene || "";
+  const candidates = compareCandidates(state.compare.scene);
+  const names = new Set(candidates.map((run) => run.name));
+  state.compare.runs = state.compare.runs.filter((name) => names.has(name));
+  const selected = selectedCompareRuns();
+  renderCompareChrome(candidates, selected);
+
+  const episodes = await Promise.all(selected.map(comparisonEpisodes));
+  if (requestId !== compareRequest) return;
+  selected.forEach((run, index) => {
+    state.compareEpisodes[run.name] = episodes[index];
+  });
+
   const profiles = new Set(selected.map((run) => run.planner));
-  const rows = [
-    ["成功率 · SR", "sr", "%"],
-    ["可达率 · OSR", "osr", "%"],
-    ["末端距离 · NE", "ne_mean", " m"],
-    ["路径效率 · SPL", "spl", "%"],
-  ];
   const valid = selected.length >= 2 && profiles.size >= 2;
-  $("compareSelectionCount").textContent =
-    `已选 ${selected.length} 个批次 · ${profiles.size} 种配置`;
   $("exportCompareBtn").disabled = !valid;
   if (!valid) {
     disposeComparisonCharts();
-    $("compareResult").innerHTML =
+    $("compareSubtitle").textContent = state.compare.scene
+      ? `${state.compare.scene}　/　选择同一数据集下至少两份评测结果`
+      : "选择同一数据集下的多份评测结果";
+    $("compareCharts").innerHTML =
       '<div class="compare-empty">选择同一数据集下至少两种规划配置</div>';
+    $("compareTable").innerHTML = "";
+    $("compareDetail").hidden = true;
+    state.compareTraj = null;
+    draw();
+    syncAiState("compare");
     return;
   }
+
+  const sampleCount = new Set(
+    episodes.flat().map((episode) => episode.uuid),
+  ).size;
+  $("compareSubtitle").textContent =
+    `${state.compare.scene}　/　${sampleCount} 个样例　/　${profiles.size} 种配置`;
   disposeComparisonCharts();
-  const chartMarkup = `<div class="compare-charts">${rows.map(([label, key], index) => `<section class="compare-chart-panel"><div class="compare-chart-heading"><b>${label}</b><span>${index === 2 ? "越低越好" : "越高越好"}</span></div><div class="compare-chart" id="compareChart${index}"></div></section>`).join("")}</div>`;
-  const tableMarkup = `<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th>评测指标</th>${selected.map((run) => `<th>${escapeHTML(profileText(run.planner) || run.planner || "未知配置")}</th>`).join("")}</tr></thead>
-      <tbody>${rows.map(([label, key, suffix]) => `<tr><th>${label}</th>${selected.map((run) => `<td>${run[key] != null ? Number(run[key]).toFixed(2) + suffix : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-  $("compareResult").innerHTML =
-    `<div class="compare-result-head"><div><span class="eyebrow">${selected.some((run) => run.demo) ? "演示数据" : "同数据集批次对比"}</span><h3>${escapeHTML(scene)}</h3></div></div>${chartMarkup}${tableMarkup}
-    <div class="compare-runs">${selected.map((run) => `<span>${escapeHTML(runTimeLabel(run.name) || run.name)}　·　${run.num_episodes ?? 0} 样例</span>`).join("")}</div>`;
-  renderComparisonCharts(selected, rows);
-  $("exportCompareBtn").dataset.scene = scene;
-  $("exportCompareBtn").dataset.runs = JSON.stringify(selectedIds);
+  whenEcharts(() => {
+    if (requestId !== compareRequest) return;
+    $("compareCharts").innerHTML = COMPARE_METRICS.map(
+      ([label, key], index) =>
+        `<section class="compare-chart-panel"><div class="compare-chart-heading"><b>${label}</b><span>${key === "ne_mean" ? "越低越好" : "越高越好"}</span></div><div class="compare-chart" id="compareChart${index}"></div></section>`,
+    ).join("");
+    renderComparisonCharts(selected, COMPARE_METRICS);
+  });
+  renderCompareTable(selected, episodes);
   syncAiState("compare");
+}
+
+// 已选的 chip 与候选浮层
+function renderCompareChrome(candidates, selected) {
+  const chips = $("compareChips");
+  chips.innerHTML = selected
+    .map(
+      (run) =>
+        `<span class="compare-chip">${escapeHTML(compareRunName(run))}<button data-run="${escapeHTML(run.name)}" aria-label="移除">×</button></span>`,
+    )
+    .join("");
+  chips.querySelectorAll("button").forEach((btn) => {
+    btn.onclick = () => {
+      toggleCompareRun(btn.dataset.run, false);
+      if (state.compare.uuid) state.compare.uuid = null;
+      renderCompareView();
+    };
+  });
+  const pop = $("comparePop");
+  pop.innerHTML =
+    candidates
+      .map((run) => {
+        const on = state.compare.runs.includes(run.name);
+        const sr = run.sr != null ? run.sr.toFixed(1) + "%" : "—";
+        return `<label class="compare-pop-item"><input type="checkbox" value="${escapeHTML(run.name)}" ${on ? "checked" : ""}>
+      <span class="compare-pop-main"><b>${escapeHTML(compareRunName(run))}</b><small>${escapeHTML(runTimeLabel(run.name) || run.name)}　·　${run.num_episodes ?? 0} 个样例　·　SR ${sr}</small></span></label>`;
+      })
+      .join("") || '<div class="compare-empty">该数据集暂无评测结果</div>';
+  pop.querySelectorAll("input").forEach((input) => {
+    input.onchange = () => {
+      toggleCompareRun(input.value, input.checked);
+      if (state.compare.uuid) state.compare.uuid = null;
+      renderCompareView();
+    };
+  });
+}
+
+// 逐样例对比表：行是样例，列是各份评测结果，点一行在下面展开轨迹。
+function renderCompareTable(runs, episodesByRun) {
+  const box = $("compareTable");
+  const maps = episodesByRun.map(
+    (episodes) => new Map(episodes.map((episode) => [episode.uuid, episode])),
+  );
+  const uuids = [];
+  for (const episodes of episodesByRun) {
+    for (const episode of episodes) {
+      if (episode?.uuid && !uuids.includes(episode.uuid)) uuids.push(episode.uuid);
+    }
+  }
+  if (!uuids.length) {
+    box.innerHTML = '<div class="compare-empty">暂无可对比样例</div>';
+    $("compareDetail").hidden = true;
+    return;
+  }
+  if (state.compare.uuid && !uuids.includes(state.compare.uuid)) {
+    state.compare.uuid = null;
+  }
+  const head = runs
+    .map((run, index) => {
+      const episodes = episodesByRun[index] || [];
+      const ok = episodes.filter((episode) => episode.success).length;
+      return `<th>${escapeHTML(compareRunName(run))}<small class="cmp-head-sub">${escapeHTML(runTimeLabel(run.name) || run.name)}　·　成功 ${ok}/${episodes.length}</small></th>`;
+    })
+    .join("");
+  const body = uuids
+    .map((uuid) => {
+      const cells = maps
+        .map((map) => {
+          const episode = map.get(uuid);
+          if (!episode) return '<td class="cmp-none">—</td>';
+          const pill = episode.success
+            ? '<span class="pill ok">成功</span>'
+            : episode.collided
+              ? '<span class="pill coll">碰撞</span>'
+              : '<span class="pill fail">未完成</span>';
+          const ne =
+            episode.final_ne != null
+              ? `<b class="cmp-ne">${Number(episode.final_ne).toFixed(2)} m</b>`
+              : "";
+          return `<td>${pill}${ne}</td>`;
+        })
+        .join("");
+      const active = state.compare.uuid === uuid ? " cmp-active" : "";
+      return `<tr class="compare-row${active}" data-uuid="${escapeHTML(uuid)}"><td class="mono">${escapeHTML(uuid)}</td>${cells}</tr>`;
+    })
+    .join("");
+  box.innerHTML = `<table class="report-table"><thead><tr><th>样例</th>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  box.querySelectorAll(".compare-row").forEach((row) => {
+    row.onclick = () => selectCompareSample(row.dataset.uuid);
+  });
+  if (state.compare.uuid) renderCompareDetail(runs);
+  else $("compareDetail").hidden = true;
+}
+
+function compareSampleTraj(run, uuid) {
+  if (run.demo) return Promise.resolve(demoTraj(run.name, uuid));
+  return getJSON(
+    `/api/traj?run=${encodeURIComponent(run.name)}&id=${encodeURIComponent(uuid)}`,
+  ).catch(() => null);
+}
+
+async function selectCompareSample(uuid) {
+  const requestId = ++compareRequest;
+  state.compare.uuid = uuid;
+  $("compareTable")
+    .querySelectorAll(".compare-row")
+    .forEach((row) =>
+      row.classList.toggle("cmp-active", row.dataset.uuid === uuid),
+    );
+  $("compareEpisodeHeading").textContent = "样例轨迹对比 · " + uuid;
+  $("compareDetail").hidden = false;
+  const runs = selectedCompareRuns();
+  const trajs = await Promise.all(runs.map((run) => compareSampleTraj(run, uuid)));
+  if (requestId !== compareRequest) return;
+  const series = [];
+  let expert = [];
+  let target = null;
+  let start = null;
+  let radius = null;
+  runs.forEach((run, index) => {
+    const traj = trajs[index];
+    if (!traj || !(traj.positions || []).length) return;
+    series.push({
+      key: run.name,
+      label: compareRunName(run),
+      color: SERIES_COLORS[index % SERIES_COLORS.length],
+      positions: traj.positions,
+    });
+    if (!expert.length && (traj.expert || []).length) expert = traj.expert;
+    if (!target && traj.target) target = traj.target;
+    if (!start && traj.start) start = traj.start;
+    if (radius == null && traj.radius != null) radius = traj.radius;
+  });
+  state.compareTraj = { series, expert, target, start, radius };
+  renderCompareDetail(runs, trajs);
+  draw();
+}
+
+// 选中的样例在各配置下的数字，末行是专家路径长度。
+function renderCompareDetail(runs, trajs) {
+  const t = state.compareTraj;
+  $("compareDetail").hidden = false;
+  if (!t || !t.series.length) {
+    $("compareStats").innerHTML = "";
+    return;
+  }
+  const rows = [`<div>样例: <b>${escapeHTML(state.compare.uuid || "")}</b></div>`];
+  if (t.target) {
+    rows.push(
+      `<div>目标: <b>[${t.target.map((v) => v.toFixed(1)).join(", ")}]</b></div>`,
+    );
+  }
+  rows.push(
+    `<div>成功半径: <b>${t.radius != null ? t.radius + " m" : "—"}</b></div>`,
+  );
+  rows.push('<div class="stats-divider">各配置</div>');
+  runs.forEach((run, index) => {
+    const traj = trajs ? trajs[index] : null;
+    const positions = t.series.find((item) => item.key === run.name)?.positions;
+    if (!positions) {
+      rows.push(`<div>${escapeHTML(compareRunName(run))}: <b>无轨迹</b></div>`);
+      return;
+    }
+    const episode = (state.compareEpisodes[run.name] || []).find(
+      (item) => item.uuid === state.compare.uuid,
+    );
+    const status = episode
+      ? episode.success
+        ? "成功"
+        : episode.collided
+          ? "碰撞"
+          : "未完成"
+      : "—";
+    const ne =
+      t.target != null
+        ? dist(positions[positions.length - 1], t.target)
+        : null;
+    const length = pathLength(positions);
+    rows.push(
+      `<div>${escapeHTML(compareRunName(run))}: <b>${status}　NE ${ne != null ? ne.toFixed(2) + " m" : "—"}　${positions.length} 步　路径 ${length.toFixed(1)} m</b></div>`,
+    );
+  });
+  if ((t.expert || []).length > 1) {
+    rows.push('<div class="stats-divider">专家轨迹</div>');
+    rows.push(
+      `<div>路径长度: <b>${pathLength(t.expert).toFixed(1)} m</b></div>`,
+    );
+    const first = t.series[0].positions;
+    const metrics = expertMetrics(first, t.expert);
+    if (metrics) {
+      rows.push(`<div>${escapeHTML(t.series[0].label)} 终点偏差: <b>${metrics.fde.toFixed(2)} m</b></div>`);
+      rows.push(`<div>${escapeHTML(t.series[0].label)} 平均偏差: <b>${metrics.ade.toFixed(2)} m</b></div>`);
+    }
+  }
+  $("compareStats").innerHTML = rows.join("");
 }
 
 function disposeComparisonCharts() {
@@ -1190,6 +1673,7 @@ function renderComparisonCharts(selected, rows) {
       },
       yAxis: {
         type: "category",
+        inverse: true,
         data: selected.map(
           (run) => profileText(run.planner) || run.planner || "未知配置",
         ),
@@ -1205,7 +1689,7 @@ function renderComparisonCharts(selected, rows) {
       tooltip: {
         trigger: "axis",
         axisPointer: { type: "shadow" },
-        valueFormatter: (value) => `${Number(value).toFixed(2)}${suffix}`,
+        valueFormatter: (value) => `${Number(value).toFixed(suffix === "%" ? 1 : 2)}${suffix}`,
       },
       series: [
         {
@@ -1223,7 +1707,7 @@ function renderComparisonCharts(selected, rows) {
             color: "#dce6e3",
             fontSize: 10,
             formatter: (params) =>
-              `${Number(params.value).toFixed(2)}${suffix}`,
+              `${Number(params.value).toFixed(suffix === "%" ? 1 : 2)}${suffix}`,
           },
           data: selected.map((run) => Number(run[key])),
         },
@@ -1233,7 +1717,7 @@ function renderComparisonCharts(selected, rows) {
   });
 }
 
-// 对比 PDF 用：取一个批次的逐用例结果，报告读不到时给空数组
+// 对比 PDF 用：取一份评测结果的逐用例结果，读不到时给空数组
 async function comparisonEpisodes(run) {
   if (run.demo) {
     const batch = DEMO_BATCHES.find((item) => item.name === run.name);
@@ -1293,14 +1777,11 @@ function comparisonEpisodeTable(runs, episodesByRun) {
     .join("");
   return `<section class="print-episodes"><div class="print-section-title"><span>逐用例对比</span><small>${uuids.length} 个用例　·　${runs.length} 种配置</small></div>
     <table class="print-compare-table"><thead><tr><th class="cmp-uuid">用例</th>${heads}</tr></thead><tbody>${rows}</tbody></table>
-    <div class="print-compare-legend">结果列依次为判定与末端距离 NE，同一行是一个用例在各批次下的结果。</div></section>`;
+    <div class="print-compare-legend">结果列依次为判定与末端距离 NE，同一行是一个用例在各配置下的结果。</div></section>`;
 }
 
 function comparisonSelection() {
-  const selectedIds = JSON.parse($("exportCompareBtn").dataset.runs || "[]");
-  return comparisonRunData().filter((run) =>
-    selectedIds.includes(run.name),
-  );
+  return selectedCompareRuns();
 }
 
 async function exportComparisonPdf() {
@@ -1310,7 +1791,7 @@ async function exportComparisonPdf() {
 }
 
 async function printCompareReport() {
-  const scene = $("compareScene").value;
+  const scene = state.compare.scene || "";
   const runs = comparisonSelection();
   if (runs.length < 2) return;
   const target = aiTarget("compare");
@@ -1323,11 +1804,18 @@ async function printCompareReport() {
     ["路径效率 · SPL", "spl", "%"],
   ];
   const demo = runs.some((run) => run.demo);
+  // echarts 还没加载完就先补画一次，否则导出的 PDF 会缺图。
+  if (!comparisonCharts.length && window.echarts) {
+    renderComparisonCharts(runs, COMPARE_METRICS);
+  }
   const theme = COMPARE_CHART_THEMES.light;
   comparisonCharts.forEach((chart) => {
     chart.setOption({ animation: false });
     applyCompareChartTheme(chart, theme);
+    // setOption 只是排了一帧重绘，强制刷一次再取图，否则可能抓到清屏后的空白画布。
+    chart.getZr().flush();
   });
+  await nextFrame();
   const chartImages = comparisonCharts.map((chart, index) => ({
     title: metrics[index][0],
     src: chart.getDataURL({
@@ -1341,13 +1829,15 @@ async function printCompareReport() {
   );
   $("reportPrint").innerHTML =
     `<article class="print-report ${demo ? "is-demo" : ""}">
-    <header class="print-report-head"><div><div class="print-brand">UAV-VLN <span>规划配置对比</span></div><div class="print-kicker">SCENE COMPARISON</div><h1>${escapeHTML(scene)}</h1><p>${runs.length} 个批次　·　${new Set(runs.map((run) => run.planner)).size} 种配置</p></div>
-      <div class="print-stamp">${demo ? "演示数据" : "对比报告"}</div></header>
+    <header class="print-report-head"><div><div class="print-brand">UAV-VLN <span>规划配置对比</span></div><div class="print-kicker">SCENE COMPARISON</div><h1>${escapeHTML(scene)}</h1><p>${runs.length} 份评测结果　·　${new Set(runs.map((run) => run.planner)).size} 种配置</p></div>
+      <div class="print-stamp">${demo ? "示例数据" : "对比报告"}</div></header>
     <section class="print-metrics compare-print-metrics">${runs.map((run) => `<div><span>${escapeHTML(profileText(run.planner) || run.planner || "未知配置")} · SR</span><b>${run.sr != null ? run.sr.toFixed(1) + "%" : "—"}</b></div>`).join("")}</section>
     <section class="print-chart-grid">${chartImages.map((chart) => `<figure><figcaption>${escapeHTML(chart.title)}</figcaption><img src="${chart.src}" alt="${escapeHTML(chart.title)}对比图"></figure>`).join("")}</section>
     ${comparisonEpisodeTable(runs, episodesByRun)}
     ${aiPrintSection()}
-    <footer class="print-report-footer"><span>UAV-VLN · ${demo ? "演示数据" : "Evaluation System"}</span><span>${escapeHTML(new Date().toLocaleString("zh-CN"))}</span></footer></article>`;
+    <footer class="print-report-footer"><span>UAV-VLN · ${demo ? "示例数据" : "Evaluation System"}</span><span>${escapeHTML(new Date().toLocaleString("zh-CN"))}</span></footer></article>`;
+  // 图表是 data URL，解码完成前调 print() 会打出空图；等图片就绪再打印。
+  await waitImages($("reportPrint"));
   printReportPage();
 }
 
@@ -1368,7 +1858,32 @@ function project(p, center, scale, W, H, az, el) {
 }
 
 function draw() {
-  const cv = $("traj3d");
+  if (state.view === "compare") {
+    drawScene($("traj3dCompare"), $("compareLegend"), state.compareTraj);
+  } else {
+    drawScene($("traj3d"), $("trajLegend"), state.traj);
+  }
+}
+
+function renderTrajLegend(box, t) {
+  const series = (t?.series || []).filter((item) => (item.positions || []).length);
+  if (!series.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  const items = series.map(
+    (item) =>
+      `<span class="legend-series" style="color:${item.color}">${escapeHTML(item.label)}</span>`,
+  );
+  if ((t.expert || []).length > 1) items.push('<span class="legend-expert">专家</span>');
+  items.push('<span class="legend-start">起点</span>');
+  if (t.target) items.push('<span class="legend-target">目标</span>');
+  box.innerHTML = items.join("");
+  box.hidden = false;
+}
+
+function drawScene(cv, legend, t) {
   const ctx = cv.getContext("2d");
   // 按显示尺寸 × devicePixelRatio 渲染，高分屏不糊、拉伸不变形。
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -1399,13 +1914,10 @@ function draw() {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  const t = state.traj;
-  const hasTrail = Boolean(t?.positions?.length);
+  const series = (t?.series || []).filter((item) => (item.positions || []).length);
   const expert = Array.isArray(t?.expert) ? t.expert : [];
-  $("trajLegend").hidden = !hasTrail;
-  $("trajTarget").hidden = !t?.target;
-  $("trajExpert").hidden = !expert.length;
-  if (!hasTrail) {
+  renderTrajLegend(legend, t);
+  if (!series.length) {
     ctx.fillStyle = chartColors.text;
     ctx.font = "13px sans-serif";
     ctx.textAlign = "center";
@@ -1413,27 +1925,28 @@ function draw() {
     ctx.textAlign = "start";
     return;
   }
-  const pts = t.positions;
-  const all = pts.slice();
-  for (const p of expert) all.push(p);
+
+  const all = [];
+  for (const item of series) all.push(...item.positions);
+  for (const point of expert) all.push(point);
   if (t.target) all.push(t.target);
   const mn = [Infinity, Infinity, Infinity],
     mx = [-Infinity, -Infinity, -Infinity];
-  for (const p of all)
+  for (const point of all)
     for (let i = 0; i < 3; i++) {
-      mn[i] = Math.min(mn[i], p[i]);
-      mx[i] = Math.max(mx[i], p[i]);
+      mn[i] = Math.min(mn[i], point[i]);
+      mx[i] = Math.max(mx[i], point[i]);
     }
   const center = [
     (mn[0] + mx[0]) / 2,
     (mn[1] + mx[1]) / 2,
     (mn[2] + mx[2]) / 2,
   ];
-  // 固定取景，与 main 一致：缩放按模型三维跨度一次算定，转轴是包围盒中心。
+  // 固定取景，与 main 一致：缩放按三维跨度一次算定，转轴是包围盒中心。
   // 拖动只改视角，不重算缩放/中心，避免旋转时画面呼吸、转轴漂移。
   const span = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2], 1);
   const scale = (Math.min(W, H) * 0.72) / span;
-  const proj = (p) => project(p, center, scale, W, H, state.az, state.el);
+  const proj = (point) => project(point, center, scale, W, H, state.az, state.el);
   const targetRing =
     t.target && t.radius != null
       ? Array.from({ length: 64 }, (_, i) => {
@@ -1500,30 +2013,33 @@ function draw() {
     ctx.stroke();
   }
 
-  // 高度垂线（虚线，从轨迹点落到地面，体现高度）
-  ctx.save();
-  ctx.strokeStyle = "rgba(76,194,165,0.18)";
-  ctx.setLineDash([3, 4]);
-  ctx.lineWidth = 1;
-  const stepN = Math.max(1, Math.floor(pts.length / 24));
-  for (let i = 0; i < pts.length; i += stepN) {
-    const p = pts[i];
-    const a = proj(p),
-      b = proj([p[0], p[1], zG]);
-    ctx.beginPath();
-    ctx.moveTo(a[0], a[1]);
-    ctx.lineTo(b[0], b[1]);
-    ctx.stroke();
+  // 高度垂线只在单条轨迹时画，多条会糊成一片
+  if (series.length === 1) {
+    const pts = series[0].positions;
+    ctx.save();
+    ctx.strokeStyle = "rgba(76,194,165,0.18)";
+    ctx.setLineDash([3, 4]);
+    ctx.lineWidth = 1;
+    const stepN = Math.max(1, Math.floor(pts.length / 24));
+    for (let i = 0; i < pts.length; i += stepN) {
+      const point = pts[i];
+      const a = proj(point),
+        b = proj([point[0], point[1], zG]);
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
-  ctx.restore();
 
   // 成功半径球（水平圆）
   if (targetRing.length) {
     ctx.strokeStyle = chartColors.target;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    targetRing.forEach((p, i) => {
-      const [x, y] = proj(p);
+    targetRing.forEach((point, i) => {
+      const [x, y] = proj(point);
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
@@ -1531,10 +2047,10 @@ function draw() {
     ctx.stroke();
   }
 
-  // 专家轨迹：对比色虚线，画在智能体轨迹下方
+  // 专家轨迹：虚线，画在模型轨迹下方
   if (expert.length > 1) {
     ctx.save();
-    ctx.strokeStyle = "rgba(110,168,255,0.85)";
+    ctx.strokeStyle = EXPERT_COLOR;
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 5]);
     ctx.lineJoin = "round";
@@ -1550,41 +2066,45 @@ function draw() {
     ctx.restore();
   }
 
-  // 轨迹：先一道发光底线，再按进度叠彩色细线
+  // 每条模型轨迹：先一道同色发光底线，再叠细线
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.shadowColor = chartColors.start;
-  ctx.shadowBlur = 10;
-  ctx.strokeStyle = "rgba(76,194,165,0.22)";
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  const s0 = proj(pts[0]);
-  ctx.moveTo(s0[0], s0[1]);
-  for (let i = 1; i < pts.length; i++) {
-    const s = proj(pts[i]);
-    ctx.lineTo(s[0], s[1]);
-  }
-  ctx.stroke();
-  ctx.restore();
+  for (const item of series) {
+    const pts = item.positions;
+    ctx.save();
+    ctx.shadowColor = item.color;
+    ctx.shadowBlur = series.length > 1 ? 6 : 10;
+    ctx.strokeStyle = item.color;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    const s0 = proj(pts[0]);
+    ctx.moveTo(s0[0], s0[1]);
+    for (let i = 1; i < pts.length; i++) {
+      const point = proj(pts[i]);
+      ctx.lineTo(point[0], point[1]);
+    }
+    ctx.stroke();
+    ctx.restore();
 
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  for (let i = 1; i < pts.length; i++) {
-    const a = proj(pts[i - 1]),
-      b = proj(pts[i]);
-    const f = i / pts.length;
-    ctx.strokeStyle = `hsl(${165 - 125 * f}, 52%, 58%)`;
+    ctx.strokeStyle = item.color;
+    ctx.globalAlpha = 1;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(a[0], a[1]);
-    ctx.lineTo(b[0], b[1]);
+    const p0 = proj(pts[0]);
+    ctx.moveTo(p0[0], p0[1]);
+    for (let i = 1; i < pts.length; i++) {
+      const point = proj(pts[i]);
+      ctx.lineTo(point[0], point[1]);
+    }
     ctx.stroke();
   }
+  ctx.restore();
 
   // 标记颜色与图例对应。
-  const marker = (p, color, r) => {
-    const s = proj(p);
+  const marker = (point, color, r) => {
+    const s = proj(point);
     ctx.save();
     ctx.shadowColor = color;
     ctx.shadowBlur = 12;
@@ -1599,14 +2119,70 @@ function draw() {
     ctx.arc(s[0], s[1], r, 0, Math.PI * 2);
     ctx.stroke();
   };
-  marker(pts[0], chartColors.start, 5);
-  marker(pts[pts.length - 1], chartColors.current, 4);
+  marker(series[0].positions[0], chartColors.start, 5);
+  for (const item of series) {
+    marker(item.positions[item.positions.length - 1], item.color, 4);
+  }
   if (t.target) marker(t.target, chartColors.target, 6);
+}
+
+// ---------- 视图切换 ----------
+function showView(view) {
+  state.view = view === "compare" ? "compare" : "eval";
+  document.querySelectorAll(".report-tab").forEach((tab) => {
+    const on = tab.dataset.view === state.view;
+    tab.classList.toggle("active", on);
+    tab.setAttribute("aria-selected", String(on));
+  });
+  $("evalView").hidden = state.view !== "eval";
+  $("compareView").hidden = state.view !== "compare";
+  $("evalActions").hidden = state.view !== "eval";
+  $("compareActions").hidden = state.view !== "compare";
+  if (state.view === "compare") {
+    closeComparePop();
+    openCompareView();
+  } else {
+    draw();
+    syncAiState("run");
+  }
+}
+
+function bindViewTabs() {
+  document.querySelectorAll(".report-tab").forEach((tab) => {
+    tab.onclick = () => {
+      if (tab.dataset.view === state.view) return;
+      showView(tab.dataset.view);
+    };
+  });
+  $("compareScene").onchange = () => {
+    state.compare.scene = $("compareScene").value;
+    state.compare.runs = defaultCompareRuns(state.compare.scene);
+    state.compare.uuid = null;
+    renderCompareView();
+  };
+  $("compareAddBtn").onclick = (event) => {
+    event.stopPropagation();
+    const pop = $("comparePop");
+    pop.hidden = !pop.hidden;
+    $("compareAddBtn").setAttribute("aria-expanded", String(!pop.hidden));
+  };
+  $("comparePop").onclick = (event) => event.stopPropagation();
+  document.addEventListener("click", closeComparePop);
+}
+
+function closeComparePop() {
+  $("comparePop").hidden = true;
+  $("compareAddBtn").setAttribute("aria-expanded", "false");
 }
 
 // 拖拽旋转
 function bindDrag() {
-  const cv = $("traj3d");
+  for (const cv of [$("traj3d"), $("traj3dCompare")]) {
+    bindCanvasDrag(cv);
+  }
+}
+
+function bindCanvasDrag(cv) {
   cv.addEventListener("mousedown", (e) => {
     state.dragging = true;
     state.lastMouse = [e.clientX, e.clientY];
@@ -1634,7 +2210,7 @@ function bindCamTabs() {
       });
       state.cam = btn.dataset.cam;
       if (state.demoActive) {
-        $("camEmpty").textContent = "无相机画面";
+        $("camEmpty").textContent = "示例数据无画面";
         refreshCamView();
         return;
       }
@@ -1806,7 +2382,7 @@ async function startRun(scene, uuids) {
 }
 
 async function stopRun() {
-  if (!confirm("停止当前评测批次？已完成的样例结果会保留。")) return;
+  if (!confirm("停止当前评测？已完成的样例结果会保留。")) return;
   const btn = $("stopBtn");
   btn.disabled = true;
   try {
@@ -1931,6 +2507,7 @@ async function viewSaved(dir) {
     return;
   }
   if (requestId !== selectionRequest) return;
+  showView("eval");
   state.selectedUuid = null;
   state.run = null;
   state.viewSaved = true;
@@ -1945,7 +2522,15 @@ async function viewSaved(dir) {
   $("reportSubtitle").textContent =
     `${escapeHTML(rec.map || "")}　/　已保存执行记录`;
   state.traj = {
-    positions: rec.positions || [],
+    series: [
+      {
+        key: dir,
+        label: "已保存记录",
+        color: SERIES_COLORS[0],
+        positions: rec.positions || [],
+      },
+    ],
+    expert: [],
     target: null,
     start: rec.start,
     radius: null,
@@ -1997,7 +2582,10 @@ function bindResTabs() {
 
 async function main() {
   setPlannerLink();
-  new ResizeObserver(draw).observe($("traj3d"));
+  const observer = new ResizeObserver(draw);
+  observer.observe($("traj3d"));
+  observer.observe($("traj3dCompare"));
+  bindViewTabs();
   bindDrag();
   bindCamTabs();
   bindCamImages();
@@ -2009,13 +2597,7 @@ async function main() {
   $("viewCompareAiBtn").onclick = () => viewSavedAi("compare");
   $("aiDialogClose").onclick = () => $("aiDialog").close();
   $("aiCancelBtn").onclick = () => $("aiDialog").close();
-  $("compareBtn").onclick = openCompare;
-  $("closeCompareBtn").onclick = () => $("compareDialog").close();
-  $("compareScene").onchange = renderCompareChoices;
   $("exportCompareBtn").onclick = exportComparisonPdf;
-  $("compareDialog").addEventListener("click", (event) => {
-    if (event.target === $("compareDialog")) $("compareDialog").close();
-  });
   // 用户手动选 profile 后停止自动跟随主界面当前值。
   $("modeSelect").onchange = () => {
     state.profileTouched = true;

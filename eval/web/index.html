@@ -12,7 +12,6 @@
     <header class="topbar">
       <div class="topbar-brand"><h1>UAV-VLN 在线评测</h1></div>
       <div class="topbar-actions">
-        <button class="report-btn" id="compareBtn">效果对比</button>
         <a class="ghost" id="plannerLink" href="#">返回导航系统</a>
       </div>
     </header>
@@ -54,7 +53,7 @@
                 data-tab="runs"
                 aria-pressed="true"
               >
-                批量测试结果
+                评测结果
               </button>
               <button class="res-tab" data-tab="saved" aria-pressed="false">
                 执行记录
@@ -65,16 +64,28 @@
           <div class="cards" id="savedList" hidden></div>
         </div>
       </section>
+
       <section class="viewer" id="viewer">
-        <div class="report-hero">
-          <div class="report-heading">
-            <div class="eyebrow" id="reportEyebrow">EVALUATION REPORT</div>
-            <h2 id="epTitle">评测报告</h2>
-            <div class="report-subtitle" id="reportSubtitle">
-              选择左侧批次查看指标与样例结果
-            </div>
+        <div class="report-topline">
+          <div class="segmented report-tabs" role="tablist" aria-label="报告视图">
+            <button
+              class="report-tab active"
+              data-view="eval"
+              role="tab"
+              aria-selected="true"
+            >
+              评测报告
+            </button>
+            <button
+              class="report-tab"
+              data-view="compare"
+              role="tab"
+              aria-selected="false"
+            >
+              对比报告
+            </button>
           </div>
-          <div class="report-actions">
+          <div class="report-actions" id="evalActions">
             <button
               class="ghost"
               id="viewAiBtn"
@@ -91,69 +102,149 @@
               生成评测报告
             </button>
           </div>
-        </div>
-        <div class="report-kpis" id="reportKpis">
-          <div class="report-kpi">
-            <span>成功率 · SR</span><b id="m-sr">—</b>
-          </div>
-          <div class="report-kpi">
-            <span>可达率 · OSR</span><b id="m-osr">—</b>
-          </div>
-          <div class="report-kpi">
-            <span>末端距离 · NE</span><b id="m-ne">—</b>
-          </div>
-          <div class="report-kpi">
-            <span>路径效率 · SPL</span><b id="m-spl">—</b>
-          </div>
-        </div>
-        <div class="report-overview" id="reportOverview">
-          <div class="report-empty">
-            <span class="empty-mark">◎</span><b>等待评测批次</b>
+          <div class="report-actions" id="compareActions" hidden>
+            <button
+              class="ghost"
+              id="viewCompareAiBtn"
+              hidden
+              title="查看已保存的对比报告"
+            >
+              查看已保存报告
+            </button>
+            <button
+              class="report-btn primary report-export"
+              id="exportCompareBtn"
+              disabled
+            >
+              生成对比报告
+            </button>
           </div>
         </div>
-        <div class="viewer-detail" id="viewerDetail" hidden>
-          <div class="detail-topline">
-            <div>
-              <span class="section-kicker">SELECTED EPISODE</span>
-              <h3 id="episodeHeading">样例详情</h3>
+
+        <div class="report-body" id="evalView">
+          <div class="report-hero">
+            <div class="report-heading">
+              <div class="eyebrow" id="reportEyebrow">EVALUATION REPORT</div>
+              <h2 id="epTitle">评测报告</h2>
+              <div class="report-subtitle" id="reportSubtitle">
+                选择左侧评测结果查看指标与样例
+              </div>
             </div>
-            <div class="segmented cam-tabs" role="group" aria-label="相机视角">
-              <button data-cam="front" class="active" aria-pressed="true">
-                前视
+          </div>
+          <div class="report-kpis" id="reportKpis">
+            <div class="report-kpi">
+              <span>成功率 · SR</span><b id="m-sr">—</b>
+            </div>
+            <div class="report-kpi">
+              <span>可达率 · OSR</span><b id="m-osr">—</b>
+            </div>
+            <div class="report-kpi">
+              <span>末端距离 · NE</span><b id="m-ne">—</b>
+            </div>
+            <div class="report-kpi">
+              <span>路径效率 · SPL</span><b id="m-spl">—</b>
+            </div>
+          </div>
+          <div class="report-overview" id="reportOverview">
+            <div class="report-empty">
+              <span class="empty-mark">◎</span><b>等待评测结果</b>
+            </div>
+          </div>
+          <div class="viewer-detail" id="viewerDetail" hidden>
+            <div class="detail-topline">
+              <div>
+                <span class="section-kicker">SELECTED SAMPLE</span>
+                <h3 id="episodeHeading">样例详情</h3>
+              </div>
+              <div class="segmented cam-tabs" role="group" aria-label="相机视角">
+                <button data-cam="front" class="active" aria-pressed="true">
+                  前视
+                </button>
+                <button data-cam="down" aria-pressed="false">下视</button>
+              </div>
+            </div>
+            <div class="detail-body">
+              <div class="trajectory compact">
+                <canvas id="traj3d" aria-label="评测轨迹"></canvas>
+                <div class="trajectory-legend" id="trajLegend" hidden></div>
+              </div>
+              <div class="detail-side">
+                <div class="camera">
+                  <img id="camFront" class="thumb" alt="前视相机" hidden /><img
+                    id="camDown"
+                    class="thumb"
+                    alt="下视相机"
+                    hidden
+                  />
+                  <div class="cam-empty" id="camEmpty">选择样例查看画面</div>
+                </div>
+                <div class="stats" id="epStats"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="report-body" id="compareView" hidden>
+          <div class="report-hero">
+            <div class="report-heading">
+              <div class="eyebrow">SCENE COMPARISON</div>
+              <h2>规划配置对比</h2>
+              <div class="report-subtitle" id="compareSubtitle">
+                选择同一数据集下的多份评测结果
+              </div>
+            </div>
+          </div>
+          <div class="compare-toolbar">
+            <label for="compareScene">数据集</label>
+            <select id="compareScene"></select>
+            <div class="compare-chips" id="compareChips"></div>
+            <div class="compare-picker">
+              <button
+                class="ghost compare-add"
+                id="compareAddBtn"
+                aria-expanded="false"
+              >
+                ＋ 添加
               </button>
-              <button data-cam="down" aria-pressed="false">下视</button>
+              <div class="compare-pop" id="comparePop" hidden></div>
             </div>
           </div>
-          <div class="detail-body">
-            <div class="trajectory compact">
-              <canvas id="traj3d" aria-label="评测轨迹"></canvas>
-              <div class="trajectory-legend" id="trajLegend" hidden>
-                <span class="legend-expert" id="trajExpert" hidden>专家</span
-                ><span class="legend-start">起点</span
-                ><span class="legend-current">末点</span
-                ><span class="legend-target" id="trajTarget">目标</span>
+          <div
+            id="compareCharts"
+            class="compare-charts"
+            aria-label="规划配置指标对比图"
+          ></div>
+          <div class="compare-table-wrap" id="compareTable"></div>
+          <div class="viewer-detail" id="compareDetail" hidden>
+            <div class="detail-topline">
+              <div>
+                <span class="section-kicker">SELECTED SAMPLE</span>
+                <h3 id="compareEpisodeHeading">样例轨迹对比</h3>
               </div>
             </div>
-            <div class="detail-side">
-              <div class="camera">
-                <img id="camFront" class="thumb" alt="前视相机" hidden /><img
-                  id="camDown"
-                  class="thumb"
-                  alt="下视相机"
+            <div class="detail-body">
+              <div class="trajectory compact">
+                <canvas id="traj3dCompare" aria-label="轨迹对比"></canvas>
+                <div
+                  class="trajectory-legend"
+                  id="compareLegend"
                   hidden
-                />
-                <div class="cam-empty" id="camEmpty">选择样例查看画面</div>
+                ></div>
               </div>
-              <div class="stats" id="epStats"></div>
+              <div class="detail-side">
+                <div class="stats" id="compareStats"></div>
+              </div>
             </div>
           </div>
         </div>
+
         <section class="ai-panel" id="aiPanel" hidden>
           <h3>AI 评测结果</h3>
           <p id="aiPanelText"></p>
         </section>
       </section>
     </main>
+
     <div id="reportPrint" hidden></div>
     <dialog id="aiDialog" class="ai-dialog">
       <div class="report-dialog-bar">
@@ -172,42 +263,7 @@
       </div>
     </dialog>
 
-    <dialog id="compareDialog" class="compare-dialog">
-      <div class="report-dialog-bar">
-        <span>UAV-VLN　/　数据集规划配置对比</span
-        ><button id="closeCompareBtn" aria-label="关闭对比">关闭</button>
-      </div>
-      <div class="compare-dialog-content">
-        <div class="compare-title">
-          <span class="eyebrow">SCENE COMPARISON</span>
-          <h2>规划配置对比</h2>
-        </div>
-        <label class="compare-scene-label" for="compareScene">评测数据集</label
-        ><select id="compareScene"></select>
-        <div id="compareChoices" class="compare-choices"></div>
-        <div id="compareResult">
-          <div
-            id="compareCharts"
-            class="compare-charts"
-            aria-label="规划配置指标对比图"
-          ></div>
-          <div id="compareResultTable" class="compare-result-table"></div>
-        </div>
-      </div>
-      <div class="report-dialog-footer">
-        <span id="compareSelectionCount">已选 0 个批次</span>
-        <span class="report-dialog-actions">
-          <button class="ghost" id="viewCompareAiBtn" hidden>
-            查看已保存报告
-          </button>
-          <button class="primary" id="exportCompareBtn" disabled>
-            生成对比报告
-          </button>
-        </span>
-      </div>
-    </dialog>
-
-    <script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
+    <script src="/static/echarts.min.js"></script>
     <script src="/static/app.js"></script>
   </body>
 </html>
