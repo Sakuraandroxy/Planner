@@ -591,12 +591,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._file(os.path.join(_WEB_DIR, name))
         elif u.path == "/api/runs":
             # 每个 run 附带评测汇总（SR 按 episodes[] 现算，见 _run_summary）。
-            self._send(200, {"runs": [_run_summary(r["path"], r) for r in _list_runs(cfg)]})
+            self._send(200, {"runs": _json_safe(
+                [_run_summary(r["path"], r) for r in _list_runs(cfg)])})
         elif u.path == "/api/state":
             run_path = _safe_run(cfg, (q.get("run") or [None])[0])
             if not run_path:
                 self._send(404, {"error": "run not found"}); return
-            self._send(200, _state(cfg, run_path))
+            self._send(200, _json_safe(_state(cfg, run_path)))
         elif u.path == "/api/report":
             run_path = _safe_run(cfg, (q.get("run") or [None])[0])
             if not run_path:
@@ -609,13 +610,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(200, _json_safe(report))
         elif u.path == "/api/history":
             # 平铺时间线：所有 run 的每集结果，按时间新→旧。
-            self._send(200, {"episodes": _history(cfg)})
+            # 旧 metrics.json 里可能有 NaN，必须过 _json_safe，否则浏览器 JSON.parse 直接失败。
+            self._send(200, {"episodes": _json_safe(_history(cfg))})
         elif u.path == "/api/traj":
             run_path = _safe_run(cfg, (q.get("run") or [None])[0])
             uuid = (q.get("id") or [""])[0]
             if not run_path:
                 self._send(404, {"error": "run not found"}); return
-            self._send(200, _traj(run_path, uuid))
+            self._send(200, _json_safe(_traj(run_path, uuid)))
         elif u.path == "/api/frame":
             run_path = _safe_run(cfg, (q.get("run") or [None])[0])
             uuid = (q.get("id") or [""])[0]
