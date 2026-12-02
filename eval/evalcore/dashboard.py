@@ -12,7 +12,7 @@
   GET /api/frame?run=&id=&cam=  某 episode 最新 front/down 缩略图 (png)
   GET /api/ai-report?...       已保存的大模型评语
   POST /api/ai-report         现场调模型生成评语（不落盘）
-  POST /api/ai-report/save    保存评语，单批次写进 metrics.json
+  POST /api/ai-report/save    保存评语，单次评测写进 metrics.json
 """
 from __future__ import annotations
 
@@ -295,7 +295,7 @@ def _ai_payload(source) -> dict:
         return str(value or "")
 
     kind = one("kind").strip() or "run"
-    # 演示批次没有落盘记录，前端把数据直接带进来，不读磁盘。
+    # 示例数据没有落盘记录，前端把数据直接带进来，不读磁盘。
     if kind == "run":
         payload = {"kind": "run", "run": one("run").strip()}
         if isinstance(source.get("report"), dict):
@@ -344,7 +344,7 @@ def _list_runs(cfg) -> list[dict]:
 
 
 def _run_summary(run_path: str, run: dict | None = None) -> dict:
-    """一个 run 的批次汇总（历史列表顶部的「批次卡片」用）。
+    """一个 run 的评测汇总（历史列表顶部的「评测卡片」用）。
 
     SR / 碰撞数 / 成功数 / NE 一律由 episodes[] 的 success/collided/final_ne 现算：
     旧 metrics.json 的 metrics.sr 有解析 bug（写成了 OSR），不可信。
@@ -590,7 +590,7 @@ class _Handler(BaseHTTPRequestHandler):
             name = os.path.basename(u.path)
             self._file(os.path.join(_WEB_DIR, name))
         elif u.path == "/api/runs":
-            # 每个 run 附带批次汇总（SR 按 episodes[] 现算，见 _run_summary）。
+            # 每个 run 附带评测汇总（SR 按 episodes[] 现算，见 _run_summary）。
             self._send(200, {"runs": [_run_summary(r["path"], r) for r in _list_runs(cfg)]})
         elif u.path == "/api/state":
             run_path = _safe_run(cfg, (q.get("run") or [None])[0])

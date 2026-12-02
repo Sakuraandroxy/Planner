@@ -4,8 +4,8 @@
 的模型段一致，密钥默认读环境变量（与规划器共用 ``VLN_API_KEY``）。
 
 落盘位置：
-- 单批次：``<run>/metrics.json`` 的 ``ai_report`` 字段，跟该批次的评测记录同处一个文件；
-- 对比：``output_dir/_ai_reports.json`` 的索引，键为「数据集::排序后的批次名」。
+- 单次评测：``<run>/metrics.json`` 的 ``ai_report`` 字段，跟该次评测的记录同处一个文件；
+- 对比：``output_dir/_ai_reports.json`` 的索引，键为「数据集::排序后的评测结果名」。
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ _SYSTEM = (
 _INSTRUCTIONS = """请基于以上数据写一段约 {words} 字的中文评述，作为评测报告末尾的分析。要求：
 - 纯文本，一到两个自然段，不加标题、编号、项目符号、Markdown 标记；
 - 开头用一句话交代评测对象、样例规模与成功判定口径，随后给出总体结果；
-- 用陈述句报告结论，例如「本批次 30 个样例中成功 18 个」，只在必要处引用数字，不要把每个指标逐条复述；
+- 用陈述句报告结论，例如「本次评测 30 个样例中成功 18 个」，只在必要处引用数字，不要把每个指标逐条复述；
 - 失败样例按共性归因，合并成一句或两句，不要逐个列举编号；
 - 结尾给出 1 到 2 条有数据支撑的改进建议，说明观察到的限制，不夸大结论；
 - 不使用「显著」「大幅」「全面」这类缺少数据支撑的修饰；
@@ -54,13 +54,13 @@ def generate(cfg, kind: str, payload: dict) -> dict:
 
 
 def save(cfg, kind: str, payload: dict, text: str, model: str = "") -> dict:
-    """把评语写进已有记录：单批次进 metrics.json，对比进索引文件。"""
+    """把评语写进已有记录：单次评测进 metrics.json，对比进索引文件。"""
     record = {"text": text, "model": model, "created": _now()}
     if kind == "run":
         path = os.path.join(_run_dir(cfg, payload.get("run")), "metrics.json")
         data = _read_json(path, None)
         if not isinstance(data, dict) or not data:
-            raise RuntimeError(f"批次记录不存在: {path}")
+            raise RuntimeError(f"评测结果不存在: {path}")
         data["ai_report"] = record
         _write_json(path, data)
         return record
@@ -136,12 +136,12 @@ def _words(cfg) -> int:
 
 def _run_prompt(cfg, payload: dict) -> str:
     run = str(payload.get("run") or "").strip()
-    # 演示批次没有落盘记录，前端把数据直接带进来。
+    # 示例数据没有落盘记录，前端把数据直接带进来。
     report = payload.get("report")
     if not isinstance(report, dict) or not report:
         report = _read_json(os.path.join(_run_dir(cfg, run), "metrics.json"), {})
     if not isinstance(report, dict) or not report:
-        raise RuntimeError(f"批次还没有评测结果: {run}")
+        raise RuntimeError(f"评测结果不存在: {run}")
     facts = [_run_facts(run, report)]
     return "\n".join(facts) + "\n\n" + _INSTRUCTIONS.format(words=_words(cfg))
 
@@ -150,22 +150,22 @@ def _compare_prompt(cfg, payload: dict) -> str:
     scene = str(payload.get("scene") or "").strip()
     runs = [str(x) for x in payload.get("runs") or []]
     if len(runs) < 2:
-        raise RuntimeError("对比报告至少要两个批次")
+        raise RuntimeError("对比报告至少要两份评测结果")
     inline = payload.get("reports")
     inline = inline if isinstance(inline, dict) else {}
-    facts = [f"评测数据集：{scene}", f"参与对比的批次：{len(runs)} 个"]
+    facts = [f"评测数据集：{scene}", f"参与对比的评测结果：{len(runs)} 份"]
     episodes = {}
     for run in runs:
         report = inline.get(run)
         if not isinstance(report, dict) or not report:
             report = _read_json(os.path.join(_run_dir(cfg, run), "metrics.json"), {})
         if not isinstance(report, dict) or not report:
-            raise RuntimeError(f"批次还没有评测结果: {run}")
+            raise RuntimeError(f"评测结果不存在: {run}")
         facts.append("")
         facts.append(_run_facts(run, report))
         episodes[run] = {ep.get("uuid"): ep for ep in report.get("episodes") or []}
     facts.append("")
-    facts.append("逐用例结果（同一行是同一个用例在各批次下的判定与末端距离）：")
+    facts.append("逐用例结果（同一行是同一个用例在各配置下的判定与末端距离）：")
     uuids = []
     for run in runs:
         for uuid in episodes[run]:
@@ -204,7 +204,7 @@ def _run_facts(run: str, report: dict) -> str:
         if isinstance(ep.get("final_ne"), (int, float))
     ]
     lines = [
-        f"批次：{run}",
+        f"评测结果：{run}",
         f"评测时间：{report.get('time') or '未知'}",
         f"规划配置：{report.get('planner') or '未知'}",
         f"数据集：{scenes or '未知'}；切分：{dataset.get('split') or '未知'}；"
@@ -242,11 +242,11 @@ def _num(value) -> str:
 def _run_dir(cfg, name) -> str:
     name = str(name or "").strip()
     if not name:
-        raise RuntimeError("缺少批次名")
+        raise RuntimeError("缺少评测结果名")
     for path in glob.glob(os.path.join(cfg.output_dir, "run_*")):
         if os.path.isdir(path) and os.path.basename(path) == name:
             return path
-    raise RuntimeError(f"批次目录不存在: {name}")
+    raise RuntimeError(f"评测结果目录不存在: {name}")
 
 
 def _compare_key(payload: dict) -> str:
