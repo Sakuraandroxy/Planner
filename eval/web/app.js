@@ -395,7 +395,7 @@ function renderCards(entries) {
     const scrollTop = box.scrollTop;
     box.innerHTML = entries.length
       ? ""
-      : '<div class="stats">暂无批量测试结果。</div>';
+      : '<div class="stats">暂无评测结果。</div>';
     for (const run of [...new Set(entries.map((e) => e.run))]) {
       box.appendChild(buildRunSummaryCard(run));
     }
